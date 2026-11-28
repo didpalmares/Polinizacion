@@ -1546,6 +1546,9 @@ async function indiceVisita(l){
   let lin=0,ter=0;
   for(const q of todas){const r=q.ln==null||q.ln===0?null:dens.get(q.ln);if(!r||(r.n>=20&&r.c/r.n>2.6)){q.ln=null;ter++;}else lin++;}
   grid.tipo=ter===0?'lineal':lin===0?'terraza':'mixto';grid.palmasTerraza=ter;
+  {const pl=new Map();for(const q of todas)if(q.ln!=null&&q.p!=null){let a=pl.get(q.ln);if(!a)pl.set(q.ln,a=[]);a.push(q);}let cx=0,cy=0;
+    for(const a of pl.values()){a.sort((u,v)=>u.p-v.p);for(let i=1;i<a.length;i++){const dx=a[i].x-a[i-1].x,dy=a[i].y-a[i-1].y,L=Math.hypot(dx,dy);if(L<5||L>15)continue;const t=2*Math.atan2(dy,dx);cx+=Math.cos(t);cy+=Math.sin(t);}}
+    if(cx||cy){const t=Math.atan2(cy,cx)/2;grid.ux=Math.cos(t);grid.uy=Math.sin(t);}} // dirección de las líneas (para la marcación por calle)
   const lineas=new Map();for(const q of todas){const k=q.ln==null?'T':q.ln;let r=lineas.get(k);if(!r)lineas.set(k,r={n:0,ex:0,cero:[],pal:[],porP:new Map(),pMin:Infinity,pMax:-Infinity});r.n++;if(q.e){r.ex++;if(q.p!=null){r.pMin=Math.min(r.pMin,q.p);r.pMax=Math.max(r.pMax,q.p);}}else r.cero.push(q);if(q.p!=null){r.pal.push(q);r.porP.set(q.p,q);}}grid.lineas=lineas;
   if(IDXV.size>60)IDXV.clear();IDXV.set(l,grid);return grid;
 }
@@ -1707,6 +1710,42 @@ function avisarSaltadas(lista){
   try{navigator.vibrate&&navigator.vibrate([250,120,250]);}catch(e){}
   try{resaltar(lista[0].lat,lista[0].lng);}catch(e){}
 }
+/* ---- Marcación en lotes lineales: solo las 2 líneas de la calle donde camina el operario, a <= MARC_CALLE_M (8 m) ----
+   En cada punto se calcula la calle (línea más cercana a cada lado del operario). El cambio de calle es inmediato: basta pasar
+   más de MARC_HIST_M (1 m) al otro lado de una línea (la tolerancia evita que el error del GPS pegado a una palma cambie la calle).
+   Cabecera: si en los últimos MARC_DIR_M (4 m) caminó atravesando las líneas (más de 60° respecto a ellas) no marca; al volver a
+   caminar a lo largo de una calle marca de nuevo (incluido ese tramo de 4 m). Quieto (aplicando) sigue marcando su calle. */
+const MARC_CALLE_M=8,MARC_HIST_M=1,MARC_DIR_M=4;
+function calleMarcEn(E,grid,sx,sy,prev){
+  const R=13,R2=R*R,porLinea=new Map();
+  const i0=Math.floor((sx-R)/CV),i1=Math.floor((sx+R)/CV),j0=Math.floor((sy-R)/CV),j1=Math.floor((sy+R)/CV);
+  for(let i=i0;i<=i1;i++)for(let j=j0;j<=j1;j++){const g=grid.get(i+','+j);if(!g)continue;
+    for(const q of g){if(q.ln==null)continue;const dx=q.x-sx,dy=q.y-sy,d2=dx*dx+dy*dy;if(d2>R2)continue;let a=porLinea.get(q.ln);if(!a)porLinea.set(q.ln,a=[]);a.push({q,d2});}}
+  if(!porLinea.size)return null;
+  const gx=grid.ux!=null?grid.ux:0,gy=grid.ux!=null?grid.uy:1;let izq=null,der=null,cerca=null;
+  for(const [ln,a] of porLinea){a.sort((u,v)=>u.d2-v.d2);const q1=a[0].q;let ux=gx,uy=gy;
+    if(a.length>1){const q2=a[1].q,vx=q2.x-q1.x,vy=q2.y-q1.y,L=Math.hypot(vx,vy);if(L>1){ux=vx/L;uy=vy/L;if(ux*gx+uy*gy<0){ux=-ux;uy=-uy;}}}
+    const o=(sx-q1.x)*(-uy)+(sy-q1.y)*ux; // >0: el operario está del lado + de la línea
+    const x={ln,o,ux,uy};if(!cerca||Math.abs(o)<Math.abs(cerca.o))cerca=x;
+    if(o>=0){if(!izq||o<izq.o)izq=x;}else{if(!der||o>der.o)der=x;}}
+  if(Math.abs(cerca.o)>6.5)return null; // lejos de las líneas
+  if(prev&&Math.abs(cerca.o)<MARC_HIST_M&&(prev.a===cerca.ln||prev.b===cerca.ln))return {...prev,ux:cerca.ux,uy:cerca.uy};
+  return {a:izq?izq.ln:null,b:der?der.ln:null,ux:cerca.ux,uy:cerca.uy};}
+function marcarCalleMarc(E,l,grid,m,p,ax,ay,bx,by,nuevos){
+  const k=l+'|'+m.t0;
+  if(!E.mc||E.mc.k!==k||(p.t&&E.mc.t&&p.t-E.mc.t>90000))E.mc={k,ax:bx,ay:by,t:p.t,cruza:false,calle:null};
+  const st=E.mc;st.t=p.t;
+  const c=calleMarcEn(E,grid,bx,by,st.calle);if(!c)return;
+  let desde=[ax,ay];
+  const dx=bx-st.ax,dy=by-st.ay,L=Math.hypot(dx,dy);
+  if(L>=MARC_DIR_M){const cruza=Math.abs((dx*c.ux+dy*c.uy)/L)<0.5;if(st.cruza&&!cruza)desde=[st.ax,st.ay];st.cruza=cruza;st.ax=bx;st.ay=by;}
+  if(st.cruza){st.calle=c;return;} // cruzando por la cabecera: no marca
+  const n=Math.max(1,Math.ceil(Math.hypot(bx-desde[0],by-desde[1])/2)),B=MARC_CALLE_M,B2=B*B;
+  for(let s=(desde[0]===bx&&desde[1]===by?n:0);s<=n;s++){const t=s/n,sx=desde[0]+(bx-desde[0])*t,sy=desde[1]+(by-desde[1])*t;
+    const cc=s===n?calleMarcEn(E,grid,sx,sy,st.calle):calleMarcEn(E,grid,sx,sy,st.calle);if(!cc)continue;st.calle=cc;
+    const i0=Math.floor((sx-B)/CV),i1=Math.floor((sx+B)/CV),j0=Math.floor((sy-B)/CV),j1=Math.floor((sy+B)/CV);
+    for(let i=i0;i<=i1;i++)for(let j=j0;j<=j1;j++){const g=grid.get(i+','+j);if(!g)continue;
+      for(const q of g){if(q.ln==null||E.set.has(q.id)||(q.ln!==cc.a&&q.ln!==cc.b))continue;const ex=q.x-sx,ey=q.y-sy;if(ex*ex+ey*ey<=B2)marcarVisita(E,l,q,nuevos,p.t);}}}}
 /* Solo cuentan las palmas de los lotes programados en la jornada (selección + lotes agregados). */
 function enProgramacion(E,l){const s=E.sel||(E===VIS&&S.jornada?S.jornada.seleccion:null);return !s||!s.length||s.some(x=>String(x.lote)===String(l));}
 async function visitarTramo(E,p){
@@ -1714,15 +1753,17 @@ async function visitarTramo(E,p){
   const d0=E.ult?dist(E.ult.lat,E.ult.lng,p.lat,p.lng):0;
   const a=E.ult&&d0<=SALTO_MAX&&(!(p.t&&E.ult.t)||p.t-E.ult.t<=90000||d0<=15)?E.ult:p;E.ult=p; // saltos grandes o huecos de señal (>90 s) no barren área
   const ax=a.lng*KX,ay=a.lat*KY,bx=p.lng*KX,by=p.lat*KY,nuevos=[];
-  if(E.metodo==='marcacion'){ // igual que terraza: con la marcación del lote activa, toda palma del lote a <= buffer (3,2 m) del recorrido
+  if(E.metodo==='marcacion'){ // con la marcación del lote activa: líneas -> las 2 líneas de la calle a <= 8 m; terraza -> buffer 3,2 m
     const m=marcEn(E,p.t);if(!m)return nuevos;
     // el tramo que empezó antes de iniciar la marcación solo cuenta desde su punto final (igual en vivo y al recalcular)
     const ax2=(a!==p&&a.t!=null&&a.t<m.t0)?bx:ax,ay2=(a!==p&&a.t!=null&&a.t<m.t0)?by:ay;
     const l=String(m.lote);if(!CARTO.lotes[l])return nuevos;
     const grid=await indiceVisita(l);if(!grid)return nuevos;E.grids.set(l,grid);(E.tipos||(E.tipos=new Map())).set(l,grid.tipo);const B=E.buffer;
-    const i0=Math.floor((Math.min(ax,bx)-B)/CV),i1=Math.floor((Math.max(ax,bx)+B)/CV),j0=Math.floor((Math.min(ay,by)-B)/CV),j1=Math.floor((Math.max(ay,by)+B)/CV);
-    for(let i=i0;i<=i1;i++)for(let j=j0;j<=j1;j++){const g=grid.get(i+','+j);if(!g)continue;
-      for(const q of g)if(!E.set.has(q.id)&&dSeg(q.x,q.y,ax2,ay2,bx,by)<=B)marcarVisita(E,l,q,nuevos,p.t);}
+    if(grid.tipo!=='terraza')marcarCalleMarc(E,l,grid,m,p,ax2,ay2,bx,by,nuevos);
+    if(grid.tipo!=='lineal'){ // palmas sin línea (terraza): toda palma a <= buffer del recorrido
+      const i0=Math.floor((Math.min(ax2,bx)-B)/CV),i1=Math.floor((Math.max(ax2,bx)+B)/CV),j0=Math.floor((Math.min(ay2,by)-B)/CV),j1=Math.floor((Math.max(ay2,by)+B)/CV);
+      for(let i=i0;i<=i1;i++)for(let j=j0;j<=j1;j++){const g=grid.get(i+','+j);if(!g)continue;
+        for(const q of g)if(q.ln==null&&!E.set.has(q.id)&&dSeg(q.x,q.y,ax2,ay2,bx,by)<=B)marcarVisita(E,l,q,nuevos,p.t);}}
     return nuevos;
   }
   if(E.metodo==='calle'){
@@ -1765,7 +1806,7 @@ function resumenVisita(E,regs,conIds){
   for(const r of regs||[])fila(r.lote||'—').diagnosticos++;
   const por_lote=[...filas.values()].sort((a,b)=>ordenNat(a.lote,b.lote));
   const tv=por_lote.reduce((a,x)=>a+x.palmas_visitadas,0);
-  return {metodo:E.metodo==='calle'?'calle_entre_lineas':E.metodo==='marcacion'?'marcacion':'buffer',densidad_palmas_ha:E.densidad,buffer_m:E.metodo==='calle'?null:E.buffer,buffer_terraza_m:E.metodo==='calle'?E.bufTer:undefined,palmas_visitadas:tv,palmas_existentes_visitadas:por_lote.reduce((a,x)=>a+x.palmas_existentes,0),sitios_vacios_regla90:por_lote.reduce((a,x)=>a+(x.sitios_vacios_regla90||0),0),regla_existencia0:'≥80 % de palmas existentes de la línea',
+  return {metodo:E.metodo==='calle'?'calle_entre_lineas':E.metodo==='marcacion'?'marcacion':'buffer',densidad_palmas_ha:E.densidad,buffer_m:E.metodo==='calle'?null:E.buffer,buffer_terraza_m:E.metodo==='calle'?E.bufTer:undefined,calle_marcacion_m:E.metodo==='marcacion'?MARC_CALLE_M:undefined,palmas_visitadas:tv,palmas_existentes_visitadas:por_lote.reduce((a,x)=>a+x.palmas_existentes,0),sitios_vacios_regla90:por_lote.reduce((a,x)=>a+(x.sitios_vacios_regla90||0),0),regla_existencia0:'≥80 % de palmas existentes de la línea',
     ha_recorridas:+(tv/E.densidad).toFixed(2),...(E.tv&&conIds?{t0_visita:E.t0?new Date(E.t0).toISOString():null}:{}),por_lote};
 }
 let VIS=null;
@@ -1785,7 +1826,7 @@ function tablaLotes(res,j){
   const filas2=[...res.por_lote].sort((a,b)=>ordSec(sq,a.lote)-ordSec(sq,b.lote)).map(x=>`<tr><td><b>${esc(x.lote)}</b>${tl[x.tipo_lote]||''}${sel.has(x.lote)?'':' <span class="tenue">(fuera de selección)</span>'}</td><td>${num(x.palmas_visitadas)}</td><td>${num(x.palmas_total_lote??totalLote(x.lote))}</td><td><b>${pctTxt(x.palmas_visitadas,x.palmas_total_lote??totalLote(x.lote))} %</b></td><td><b>${x.ha.toFixed(2)}</b></td><td>${num(x.diagnosticos)}</td>${cp?`<td>${x.paradas||0}${x.minutos_paradas?` (${x.minutos_paradas}′)`:''}</td>`:''}${conT?(t=>`<td>${t?minHM(t.desp):'—'}</td><td>${t?minHM(t.tot):'—'}</td><td><b>${t?minHM(t.efe):'—'}</b></td>`)(tpl.get(String(x.lote))):''}</tr>`).join('');
   return `<table class="res"><thead><tr><th>Lote</th><th>Palmas visitadas</th><th>Total lote</th><th>Avance</th><th>Ha</th><th>Diag.</th>${cp?'<th>Paradas</th>':''}${conT?'<th>Despl. entre lotes</th><th>T. total</th><th>T. efectivo</th>':''}</tr></thead><tbody>${filaD('Desplazamiento inicial',dI)}${filas2||'<tr><td colspan="10" class="tenue">Aún sin recorrido.</td></tr>'}${filaD('Desplazamiento final',dF)}
     ${res.por_lote.length>1?`<tr><td><b>TOTAL</b></td><td><b>${num(res.palmas_visitadas)}</b></td><td><b>${num(res.por_lote.reduce((a,x)=>a+(x.palmas_total_lote??totalLote(x.lote)),0))}</b></td><td><b>${pctTxt(res.palmas_visitadas,res.por_lote.reduce((a,x)=>a+(x.palmas_total_lote??totalLote(x.lote)),0))} %</b></td><td><b>${res.ha_recorridas.toFixed(2)}</b></td><td><b>${num(res.por_lote.reduce((a,x)=>a+x.diagnosticos,0))}</b></td>${cp?`<td><b>${res.por_lote.reduce((a,x)=>a+(x.paradas||0),0)}</b></td>`:''}${conT?`<td><b>${minHM([...tpl.values()].reduce((a,t)=>a+t.desp,0))}</b></td><td><b>${minHM(sq.reduce((a,s)=>a+(Number(s.min_total)||0),0))}</b></td><td><b>${minHM([...tpl.values()].reduce((a,t)=>a+t.efe,0))}</b></td>`:''}</tr>`:''}</tbody></table>
-    <p class="tenue">${res.metodo==='buffer'?`Palmas visitadas = sitios a ${res.buffer_m} m o menos del recorrido.`:`Palmas visitadas = en lotes lineales, las dos líneas de la calle por donde pasa el operario, a la altura del recorrido; en terrazas (sin línea o por curvas de nivel), las palmas a ${res.buffer_terraza_m||5} m o menos del recorrido.`} Ha = palmas visitadas ÷ ${res.densidad_palmas_ha} palmas/ha. Avance = palmas visitadas ÷ palmas totales del lote (todos los sitios de la cartografía).${res.comparativo_buffer?` Comparativo con buffer de ${res.comparativo_buffer.buffer_m} m: ${num(res.comparativo_buffer.palmas_visitadas)} palmas · ${res.comparativo_buffer.ha_recorridas.toFixed(2)} ha.`:''}</p>`;
+    <p class="tenue">${res.metodo==='buffer'?`Palmas visitadas = sitios a ${res.buffer_m} m o menos del recorrido.`:res.metodo==='marcacion'?`Palmas visitadas (con la marcación activa) = en lotes lineales, las dos líneas de la calle donde camina el operario, a ${res.calle_marcacion_m||8} m o menos (al cruzar por la cabecera no marca); en terrazas, las palmas a ${res.buffer_m} m o menos del recorrido. Más las palmas registradas.`:`Palmas visitadas = en lotes lineales, las dos líneas de la calle por donde pasa el operario, a la altura del recorrido; en terrazas (sin línea o por curvas de nivel), las palmas a ${res.buffer_terraza_m||5} m o menos del recorrido.`} Ha = palmas visitadas ÷ ${res.densidad_palmas_ha} palmas/ha. Avance = palmas visitadas ÷ palmas totales del lote (todos los sitios de la cartografía).${res.comparativo_buffer?` Comparativo con buffer de ${res.comparativo_buffer.buffer_m} m: ${num(res.comparativo_buffer.palmas_visitadas)} palmas · ${res.comparativo_buffer.ha_recorridas.toFixed(2)} ha.`:''}</p>`;
 }
 
 /* ---------- Paradas (tiempos de espera) ----------
@@ -2090,8 +2131,8 @@ async function guardarPol(r,op={}){
 /* ---------- Marcación de palmas visitadas (método «marcacion») ----------
    El operario declara cuándo está trabajando un lote: al entrar (por GPS) a un lote programado la app pregunta en pantalla y por
    voz que inicie la marcación (obligatorio: botón ▶ MARCAR o decir «marcar»); también botón en la barra y voz «finalizar marcación».
-   Mientras la marcación está activa, cuentan como visitadas las palmas del lote a <= 3,2 m del recorrido (aunque no aplique nada en
-   esa calle), igual que en terraza: sin otras restricciones. Sin marcación solo cuentan las palmas registradas. Al salir del lote
+   Mientras la marcación está activa, en lotes lineales cuentan las palmas de las 2 líneas de la calle donde camina, a <= 8 m (al
+   cruzar por la cabecera no marca); en terraza, toda palma a <= 3,2 m del recorrido. Aunque no aplique nada en esa calle. Sin marcación solo cuentan las palmas registradas. Al salir del lote
    (90 s fuera) se finaliza sola. La transitabilidad se pide al entrar por primera vez al polígono del lote. Todo queda en la jornada. */
 const MARC_VMAX=6/3.6,MARC_ENTRADA_N=3,MARC_SALIDA_MS=90000,MARC_REPREGUNTA_MS=10*60000,MARC_TOL_INICIO=0;
 const tMarc=()=>TRACK.ultimo&&TRACK.ultimo.t?Math.max(TRACK.ultimo.t,0):Date.now(); // misma base de tiempo que el recorrido
@@ -2113,7 +2154,7 @@ async function iniciarMarcacion(lote,por,desde){
   if(act&&act.lote===lote){avisoPol(`La marcación del lote ${lote} ya está activa.`);return true;}
   if(act)await finalizarMarcacion('cambio_lote',true);
   if(!await asegurarEntradaLote(lote))return false; // transitabilidad: solo la primera vez en el lote
-  const t0=desde&&desde<=tMarc()?desde:tMarc();
+  const t0=desde&&desde<=tMarc()?desde:tMarc()+1; // sin entrada: empieza después del último punto (igual en vivo y al recalcular)
   (j.marcacion||(j.marcacion=[])).push({lote,t0,inicio:new Date(ahoraReal()).toISOString(),inicio_por:por||'boton',t1:null,fin:null,fin_por:null});
   MARC.fueraT=0;j.sync='pendiente';try{await dbPut('jornadas',j);}catch(e){}
   if(t0<tMarc())try{await remarcarDesde(t0);}catch(e){} // el tramo recorrido desde que entró al lote también cuenta
@@ -2121,7 +2162,7 @@ async function iniciarMarcacion(lote,por,desde){
   avisoPol(`Marcación iniciada en el lote ${paraVoz(lote)}.`);return true;}
 /* Vuelve a pasar el recorrido desde t0 (entrada al lote) con la marcación ya activa: marca las palmas de ese tramo. */
 async function remarcarDesde(t0){if(!VIS||!TRACK.pts)return;const pts=TRACK.pts.filter(q=>q.t>=t0);if(!pts.length)return;
-  const ult=VIS.ult;VIS.ult=null;const nv=[];for(const q of pts)nv.push(...await visitarTramo(VIS,q));VIS.ult=ult||VIS.ult;
+  const ult=VIS.ult;VIS.ult=null;VIS.mc=null;const nv=[];for(const q of pts)nv.push(...await visitarTramo(VIS,q));VIS.ult=ult||VIS.ult;
   if(nv.length){nv.forEach(repintarPalma);actualizarVisitaUI();}}
 async function finalizarMarcacion(por,silencio,t1){
   const j=S.jornada,m=marcActiva();if(!m){if(!silencio)avisoPol('No hay marcación activa.',true);return false;}
@@ -2137,7 +2178,7 @@ function pedirMarcar(lote){return new Promise(res=>{let listo=false;const fin=v=
   MARC.resolver=v=>{fin(v);if(v)cerrarHoja();};
   abrirHoja(`Lote ${lote}`,`<p style="font-size:18px;margin:4px 0 8px">Llegó al lote <b>${esc(lote)}</b>.</p>
     <p>Para continuar, inicie la <b>marcación</b> de palmas visitadas: toque el botón o diga <b>«marcar»</b>.</p>
-    <p class="tenue">Mientras esté activa cuentan todas las palmas del lote a ${num(Number(S.jornada&&S.jornada.buffer)||3.2,1)} m o menos de su recorrido, aunque no aplique nada en esa calle.</p>
+    <p class="tenue">Mientras esté activa cuentan las palmas de las dos líneas de la calle por donde camina, a ${MARC_CALLE_M} m o menos (en terraza, a ${num(Number(S.jornada&&S.jornada.buffer)||3.2,1)} m del recorrido), aunque no aplique nada.</p>
     <button type="button" class="btn prim ancho grande" id="mkSi" style="margin-top:12px;font-size:20px;padding:18px">▶ MARCAR</button>`,{alCerrar:()=>fin(false)});
   $('#mkSi').onclick=()=>{fin(true);cerrarHoja();};});}
 async function atenderEntrada(lote){
@@ -3803,7 +3844,7 @@ async function abrirConfig(){
     <div class="fila"><div><label class="campo">Buffer: método buffer y comparativo (m)</label><input type="number" id="cBuf" min="2" max="30" step="0.5" value="${esc(S.cfg.bufferVisita)}"></div><div></div></div>
     <label class="campo">Método de cálculo de palmas visitadas</label>
     <select id="cMet"><option value="marcacion" ${(S.cfg.metodoVisita||'marcacion')==='marcacion'?'selected':''}>Marcación: buffer alrededor del recorrido mientras la marcación del lote está activa — recomendado</option><option value="calle" ${S.cfg.metodoVisita==='calle'?'selected':''}>Por calle (dos líneas a la altura del operario)</option><option value="buffer" ${S.cfg.metodoVisita==='buffer'?'selected':''}>Buffer alrededor de todo el recorrido</option></select>
-    <label class="campo">Buffer de marcación (m)</label><input type="number" id="cBufM" min="1" max="15" step="0.1" value="${esc(S.cfg.bufferMarcacion??3.2)}">
+    <label class="campo">Buffer de marcación en terraza (m) · en líneas: las 2 líneas de la calle a 8 m</label><input type="number" id="cBufM" min="1" max="15" step="0.1" value="${esc(S.cfg.bufferMarcacion??3.2)}">
     <label class="campo">Radio para elegir la palma a registrar (m)</label><input type="number" id="cRad" min="10" max="200" value="${esc(S.cfg.radioSel)}">
     <h3>Paradas</h3>
     <div class="fila"><div><label class="campo">Radio de parada (m)</label><input type="number" id="cPRad" min="5" max="100" value="${esc(S.cfg.paradaRadio)}"></div>

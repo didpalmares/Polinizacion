@@ -895,7 +895,7 @@ function abrirDetalle(j){
       <div><b>Vel. caminata:</b> ${j.vel==null?'—':num(j.vel,1)+' km/h'}</div>${j.tiempos?`<div><b>Labor:</b> ${esc(j.tiempos.hora_inicio_labor||'—')} – ${esc(j.tiempos.hora_fin_labor||'—')}</div>
       <div><b>Despl. inicial:</b> ${minHM(j.tiempos.min_desplazamiento_inicial)}</div><div><b>Despl. entre lotes:</b> ${minHM(j.tiempos.min_desplazamiento_entre_lotes)}</div>
       <div><b>Despl. final:</b> ${minHM(j.tiempos.min_desplazamiento_final)}</div><div><b>Efectivo en lotes:</b> ${minHM(j.tiempos.min_efectivo_labor)}</div>`:''}
-      <div><b>Método:</b> ${j.metodo==='calle_entre_lineas'?'Por calle':j.metodo==='marcacion'?'Marcación ('+num(Number((j.header||{}).buffer_m)||3.2,1)+' m)':'Buffer'}</div><div>${j.comp?`<b>Buffer ${esc(j.comp.buffer_m)} m:</b> ${num(j.comp.palmas_visitadas)} palmas`:''}</div></div>
+      <div><b>Método:</b> ${j.metodo==='calle_entre_lineas'?'Por calle':j.metodo==='marcacion'?((j.header||{}).calle_marcacion_m?'Marcación (calle: 2 líneas a '+num(Number(j.header.calle_marcacion_m),0)+' m · terraza '+num(Number(j.header.buffer_m)||3.2,1)+' m)':'Marcación ('+num(Number((j.header||{}).buffer_m)||3.2,1)+' m)'):'Buffer'}</div><div>${j.comp?`<b>Buffer ${esc(j.comp.buffer_m)} m:</b> ${num(j.comp.palmas_visitadas)} palmas`:''}</div></div>
     ${bloqueCortes(j)}
     ${bloqueTransito(j)}
     ${bloqueMarcacion(j)}
