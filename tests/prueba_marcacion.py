@@ -1,7 +1,7 @@
 """Marcación de palmas visitadas (pedido de campo: no se marcaban las palmas de las calles donde no se aplicaba nada).
 Al entrar por GPS al polígono de un lote programado: 1) la primera vez, transitabilidad; 2) marcación OBLIGATORIA (solo ▶ MARCAR o
 decir «marcar»; si se cierra la ventana vuelve a aparecer). Con la marcación activa, en lotes lineales cuentan las palmas de las 2
-líneas de la calle donde camina, a <= 8 m (cambio de calle inmediato; al cruzar por la cabecera no marca), desde que entró al lote;
+líneas de la calle donde camina, a <= 10 m (cambio de calle inmediato; al cruzar por la cabecera no marca), desde que entró al lote;
 sin marcación no cuenta el recorrido.
 Al salir del lote 90 s se finaliza sola; al volver a entrar se pide otra vez la marcación (no la transitabilidad). Botón en la barra.
 El recálculo (fin de jornada) da lo mismo que en vivo y la marcación queda en el reporte."""
@@ -65,7 +65,7 @@ with sync_playwright() as p:
     check('Cuenta desde que entró al lote: la palma 1 (pasó mientras respondía) ya está marcada', pg.evaluate("VIS.set.has('1')"), pg.evaluate("[...VIS.set]"))
     pg.evaluate("(async()=>{for(let y=21;y<=125;y+=4)await __pt(1.5,y,4);})()"); time.sleep(1.2)
     ids = pg.evaluate("[...VIS.set].map(Number).sort((a,b)=>a-b)")
-    check('Con marcación: las 2 líneas de la calle L1–L2 completas (24 palmas, a <= 8 m) sin registros', ids == list(range(1, 25)), ids)
+    check('Con marcación: las 2 líneas de la calle L1–L2 completas (24 palmas, a <= 10 m) sin registros', ids == list(range(1, 25)), ids)
     check('No cuenta la línea 3 (fuera de su calle)', not any(25 <= i <= 36 for i in ids))
     # Sale 90 s: se finaliza sola
     pg.evaluate("(async()=>{for(let k=0;k<6;k++)await __pt(1.5,150+k*5,20);})()"); time.sleep(.6)

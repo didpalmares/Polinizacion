@@ -1710,12 +1710,12 @@ function avisarSaltadas(lista){
   try{navigator.vibrate&&navigator.vibrate([250,120,250]);}catch(e){}
   try{resaltar(lista[0].lat,lista[0].lng);}catch(e){}
 }
-/* ---- Marcación en lotes lineales: solo las 2 líneas de la calle donde camina el operario, a <= MARC_CALLE_M (8 m) ----
+/* ---- Marcación en lotes lineales: solo las 2 líneas de la calle donde camina el operario, a <= MARC_CALLE_M (10 m) ----
    En cada punto se calcula la calle (línea más cercana a cada lado del operario). El cambio de calle es inmediato: basta pasar
    más de MARC_HIST_M (1 m) al otro lado de una línea (la tolerancia evita que el error del GPS pegado a una palma cambie la calle).
    Cabecera: si en los últimos MARC_DIR_M (4 m) caminó atravesando las líneas (más de 60° respecto a ellas) no marca; al volver a
    caminar a lo largo de una calle marca de nuevo (incluido ese tramo de 4 m). Quieto (aplicando) sigue marcando su calle. */
-const MARC_CALLE_M=8,MARC_HIST_M=1,MARC_DIR_M=4;
+const MARC_CALLE_M=10,MARC_HIST_M=1,MARC_DIR_M=4;
 function calleMarcEn(E,grid,sx,sy,prev){
   const R=13,R2=R*R,porLinea=new Map();
   const i0=Math.floor((sx-R)/CV),i1=Math.floor((sx+R)/CV),j0=Math.floor((sy-R)/CV),j1=Math.floor((sy+R)/CV);
@@ -1753,7 +1753,7 @@ async function visitarTramo(E,p){
   const d0=E.ult?dist(E.ult.lat,E.ult.lng,p.lat,p.lng):0;
   const a=E.ult&&d0<=SALTO_MAX&&(!(p.t&&E.ult.t)||p.t-E.ult.t<=90000||d0<=15)?E.ult:p;E.ult=p; // saltos grandes o huecos de señal (>90 s) no barren área
   const ax=a.lng*KX,ay=a.lat*KY,bx=p.lng*KX,by=p.lat*KY,nuevos=[];
-  if(E.metodo==='marcacion'){ // con la marcación del lote activa: líneas -> las 2 líneas de la calle a <= 8 m; terraza -> buffer 3,2 m
+  if(E.metodo==='marcacion'){ // con la marcación del lote activa: líneas -> las 2 líneas de la calle a <= 10 m; terraza -> buffer 3,2 m
     const m=marcEn(E,p.t);if(!m)return nuevos;
     // el tramo que empezó antes de iniciar la marcación solo cuenta desde su punto final (igual en vivo y al recalcular)
     const ax2=(a!==p&&a.t!=null&&a.t<m.t0)?bx:ax,ay2=(a!==p&&a.t!=null&&a.t<m.t0)?by:ay;
@@ -1826,7 +1826,7 @@ function tablaLotes(res,j){
   const filas2=[...res.por_lote].sort((a,b)=>ordSec(sq,a.lote)-ordSec(sq,b.lote)).map(x=>`<tr><td><b>${esc(x.lote)}</b>${tl[x.tipo_lote]||''}${sel.has(x.lote)?'':' <span class="tenue">(fuera de selección)</span>'}</td><td>${num(x.palmas_visitadas)}</td><td>${num(x.palmas_total_lote??totalLote(x.lote))}</td><td><b>${pctTxt(x.palmas_visitadas,x.palmas_total_lote??totalLote(x.lote))} %</b></td><td><b>${x.ha.toFixed(2)}</b></td><td>${num(x.diagnosticos)}</td>${cp?`<td>${x.paradas||0}${x.minutos_paradas?` (${x.minutos_paradas}′)`:''}</td>`:''}${conT?(t=>`<td>${t?minHM(t.desp):'—'}</td><td>${t?minHM(t.tot):'—'}</td><td><b>${t?minHM(t.efe):'—'}</b></td>`)(tpl.get(String(x.lote))):''}</tr>`).join('');
   return `<table class="res"><thead><tr><th>Lote</th><th>Palmas visitadas</th><th>Total lote</th><th>Avance</th><th>Ha</th><th>Diag.</th>${cp?'<th>Paradas</th>':''}${conT?'<th>Despl. entre lotes</th><th>T. total</th><th>T. efectivo</th>':''}</tr></thead><tbody>${filaD('Desplazamiento inicial',dI)}${filas2||'<tr><td colspan="10" class="tenue">Aún sin recorrido.</td></tr>'}${filaD('Desplazamiento final',dF)}
     ${res.por_lote.length>1?`<tr><td><b>TOTAL</b></td><td><b>${num(res.palmas_visitadas)}</b></td><td><b>${num(res.por_lote.reduce((a,x)=>a+(x.palmas_total_lote??totalLote(x.lote)),0))}</b></td><td><b>${pctTxt(res.palmas_visitadas,res.por_lote.reduce((a,x)=>a+(x.palmas_total_lote??totalLote(x.lote)),0))} %</b></td><td><b>${res.ha_recorridas.toFixed(2)}</b></td><td><b>${num(res.por_lote.reduce((a,x)=>a+x.diagnosticos,0))}</b></td>${cp?`<td><b>${res.por_lote.reduce((a,x)=>a+(x.paradas||0),0)}</b></td>`:''}${conT?`<td><b>${minHM([...tpl.values()].reduce((a,t)=>a+t.desp,0))}</b></td><td><b>${minHM(sq.reduce((a,s)=>a+(Number(s.min_total)||0),0))}</b></td><td><b>${minHM([...tpl.values()].reduce((a,t)=>a+t.efe,0))}</b></td>`:''}</tr>`:''}</tbody></table>
-    <p class="tenue">${res.metodo==='buffer'?`Palmas visitadas = sitios a ${res.buffer_m} m o menos del recorrido.`:res.metodo==='marcacion'?`Palmas visitadas (con la marcación activa) = en lotes lineales, las dos líneas de la calle donde camina el operario, a ${res.calle_marcacion_m||8} m o menos (al cruzar por la cabecera no marca); en terrazas, las palmas a ${res.buffer_m} m o menos del recorrido. Más las palmas registradas.`:`Palmas visitadas = en lotes lineales, las dos líneas de la calle por donde pasa el operario, a la altura del recorrido; en terrazas (sin línea o por curvas de nivel), las palmas a ${res.buffer_terraza_m||5} m o menos del recorrido.`} Ha = palmas visitadas ÷ ${res.densidad_palmas_ha} palmas/ha. Avance = palmas visitadas ÷ palmas totales del lote (todos los sitios de la cartografía).${res.comparativo_buffer?` Comparativo con buffer de ${res.comparativo_buffer.buffer_m} m: ${num(res.comparativo_buffer.palmas_visitadas)} palmas · ${res.comparativo_buffer.ha_recorridas.toFixed(2)} ha.`:''}</p>`;
+    <p class="tenue">${res.metodo==='buffer'?`Palmas visitadas = sitios a ${res.buffer_m} m o menos del recorrido.`:res.metodo==='marcacion'?`Palmas visitadas (con la marcación activa) = en lotes lineales, las dos líneas de la calle donde camina el operario, a ${res.calle_marcacion_m||10} m o menos (al cruzar por la cabecera no marca); en terrazas, las palmas a ${res.buffer_m} m o menos del recorrido. Más las palmas registradas.`:`Palmas visitadas = en lotes lineales, las dos líneas de la calle por donde pasa el operario, a la altura del recorrido; en terrazas (sin línea o por curvas de nivel), las palmas a ${res.buffer_terraza_m||5} m o menos del recorrido.`} Ha = palmas visitadas ÷ ${res.densidad_palmas_ha} palmas/ha. Avance = palmas visitadas ÷ palmas totales del lote (todos los sitios de la cartografía).${res.comparativo_buffer?` Comparativo con buffer de ${res.comparativo_buffer.buffer_m} m: ${num(res.comparativo_buffer.palmas_visitadas)} palmas · ${res.comparativo_buffer.ha_recorridas.toFixed(2)} ha.`:''}</p>`;
 }
 
 /* ---------- Paradas (tiempos de espera) ----------
@@ -2131,7 +2131,7 @@ async function guardarPol(r,op={}){
 /* ---------- Marcación de palmas visitadas (método «marcacion») ----------
    El operario declara cuándo está trabajando un lote: al entrar (por GPS) a un lote programado la app pregunta en pantalla y por
    voz que inicie la marcación (obligatorio: botón ▶ MARCAR o decir «marcar»); también botón en la barra y voz «finalizar marcación».
-   Mientras la marcación está activa, en lotes lineales cuentan las palmas de las 2 líneas de la calle donde camina, a <= 8 m (al
+   Mientras la marcación está activa, en lotes lineales cuentan las palmas de las 2 líneas de la calle donde camina, a <= 10 m (al
    cruzar por la cabecera no marca); en terraza, toda palma a <= 3,2 m del recorrido. Aunque no aplique nada en esa calle. Sin marcación solo cuentan las palmas registradas. Al salir del lote
    (90 s fuera) se finaliza sola. La transitabilidad se pide al entrar por primera vez al polígono del lote. Todo queda en la jornada. */
 const MARC_VMAX=6/3.6,MARC_ENTRADA_N=3,MARC_SALIDA_MS=90000,MARC_REPREGUNTA_MS=10*60000,MARC_TOL_INICIO=0;
@@ -3844,7 +3844,7 @@ async function abrirConfig(){
     <div class="fila"><div><label class="campo">Buffer: método buffer y comparativo (m)</label><input type="number" id="cBuf" min="2" max="30" step="0.5" value="${esc(S.cfg.bufferVisita)}"></div><div></div></div>
     <label class="campo">Método de cálculo de palmas visitadas</label>
     <select id="cMet"><option value="marcacion" ${(S.cfg.metodoVisita||'marcacion')==='marcacion'?'selected':''}>Marcación: buffer alrededor del recorrido mientras la marcación del lote está activa — recomendado</option><option value="calle" ${S.cfg.metodoVisita==='calle'?'selected':''}>Por calle (dos líneas a la altura del operario)</option><option value="buffer" ${S.cfg.metodoVisita==='buffer'?'selected':''}>Buffer alrededor de todo el recorrido</option></select>
-    <label class="campo">Buffer de marcación en terraza (m) · en líneas: las 2 líneas de la calle a 8 m</label><input type="number" id="cBufM" min="1" max="15" step="0.1" value="${esc(S.cfg.bufferMarcacion??3.2)}">
+    <label class="campo">Buffer de marcación en terraza (m) · en líneas: las 2 líneas de la calle a 10 m</label><input type="number" id="cBufM" min="1" max="15" step="0.1" value="${esc(S.cfg.bufferMarcacion??3.2)}">
     <label class="campo">Radio para elegir la palma a registrar (m)</label><input type="number" id="cRad" min="10" max="200" value="${esc(S.cfg.radioSel)}">
     <h3>Paradas</h3>
     <div class="fila"><div><label class="campo">Radio de parada (m)</label><input type="number" id="cPRad" min="5" max="100" value="${esc(S.cfg.paradaRadio)}"></div>
